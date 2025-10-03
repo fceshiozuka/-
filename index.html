@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>オセロ / リバーシ</title>
+  <style>
+    :root {
+      --bg: #0e0f12;
+      --panel: #151821;
+      --board: #0f5132; /* 深い緑 */
+      --board-alt: #0c4028;
+      --grid: #0a2a1b;
+      --white: #f5f7fb;
+      --black: #1a1a1a;
+      --accent: #4cc9f0;
+      --hint: #9be7ff44;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: radial-gradient(1200px 600px at 20% -10%, #1e2333 0%, #0e0f12 60%);
+      color: #e9ecf5;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans JP, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .app {
+      width: min(1024px, 96vw);
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 20px;
+    }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: linear-gradient(180deg, #1b2131 0%, #141823 100%);
+      border: 1px solid #23283b;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+      padding: 16px;
+    }
+    .title {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .title h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    button, select {
+      background: #20263a;
+      color: #e9ecf5;
+      border: 1px solid #2c3350;
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    button:hover, select:hover { border-color: #3c4670; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+
+    /* Board */
+    .board-wrap { aspect-ratio: 1 / 1; }
+    .board {
+      width: 100%; height: 100%;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      background: var(--board);
+      border-radius: 14px;
+      overflow: hidden;
+      border: 8px solid #223047;
+      box-shadow: inset 0 0 0 2px #0b1725, 0 12px 24px rgba(0,0,0,.35);
+    }
+    .cell {
+      position: relative;
+      border: 1px solid var(--grid);
+      display: grid;
+      place-items: center;
+      user-select: none;
+      aspect-ratio: 1/1;
+    }
+    .cell:nth-child(odd) { background: var(--board); }
+    .cell:nth-child(even) { background: var(--board-alt); }
+    .piece {
+      width: 74%; height: 74%;
+      border-radius: 50%;
+      box-shadow: inset 0 10px 18px rgba(255,255,255,.08), inset 0 -10px 18px rgba(0,0,0,.4), 0 6px 10px rgba(0,0,0,.5);
+      transform: translateZ(0);
+      transition: transform .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+    .piece.black { background: radial-gradient(circle at 35% 30%, #3a3a3a, #1a1a1a 60%, #000); }
+    .piece.white { background: radial-gradient(circle at 35% 30%, #fff, #e7e7e7 60%, #cfcfcf); }
+    .piece.flip { transform: rotateY(180deg); }
+
+    /* Valid move hint */
+    .hint::after {
+      content: "";
+      position: absolute;
+      width: 22%; height: 22%;
+      border-radius: 50%;
+      background: var(--hint);
+      outline: 2px dashed #9be7ff55;
+      outline-offset: 2px;
+    }
+    .coords {
+      position: absolute; inset: 6px auto auto 6px; font-size: 10px; opacity: .35;
+    }
+
+    /* Sidebar */
+    .panel h2 { margin: 8px 0 6px; font-size: 16px; }
+    .score { display: flex; gap: 12px; align-items: center; margin: 8px 0 14px; }
+    .score .pip { width: 14px; height: 14px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .pip.black { background: #111; box-shadow: inset 0 1px 1px rgba(255,255,255,.2); }
+    .pip.white { background: #fff; box-shadow: inset 0 1px 1px rgba(0,0,0,.2); }
+    .score .num { font-weight: 700; font-size: 18px; }
+    .turn {
+      padding: 10px 12px; border: 1px dashed #2f385a; border-radius: 12px; background: #1a2132; margin: 10px 0;
+    }
+    .log {
+      height: 240px; overflow: auto; background: #0f1320; border: 1px solid #202744; border-radius: 12px; padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 12px;
+    }
+    .footer { margin-top: 10px; font-size: 12px; opacity: .8; }
+    a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card board-wrap">
+      <div class="title">
+        <h1>オセロ / リバーシ</h1>
+        <div class="controls">
+          <button id="newGame">新規ゲーム</button>
+          <button id="undo">一手戻す</button>
+          <select id="mode">
+            <option value="human">対戦: 人間 vs 人間</option>
+            <option value="cpuBlack">対戦: CPU(黒) vs 人間</option>
+            <option value="cpuWhite">対戦: 人間 vs CPU(白)</option>
+            <option value="cpuCpu">観戦: CPU vs CPU</option>
+          </select>
+        </div>
+      </div>
+      <div id="board" class="board" aria-label="オセロ盤 8x8"></div>
+    </div>
+
+    <div class="card panel">
+      <div class="title">
+        <h1>状況</h1>
+      </div>
+      <div class="score">
+        <span class="pip black"></span><span>黒</span>
+        <span class="num" id="scoreBlack">2</span>
+        <span style="opacity:.6">—</span>
+        <span class="pip white"></span><span>白</span>
+        <span class="num" id="scoreWhite">2</span>
+      </div>
+      <div id="turn" class="turn">手番: <strong>黒</strong></div>
+      <div id="status" class="turn" style="margin-top:8px;">有効手は薄い水色の点で表示されます。</div>
+
+      <h2>棋譜</h2>
+      <div id="log" class="log" aria-live="polite"></div>
+      <div class="footer">©2025 Simple Reversi. 角は強い、しかし角の隣は危険—戦略の小ネタを覚えておこう。</div>
+    </div>
+  </div>
+
+  <script>
+  // ====== データモデル ======
+  const EMPTY = 0, BLACK = 1, WHITE = -1;
+  const DIRS = [ [-1,-1],[-1,0],[-1,1], [0,-1],[0,1], [1,-1],[1,0],[1,1] ];
+
+  // 盤面評価（簡易）: 角>辺>中央。隅の隣は減点。
+  const WEIGHTS = [
+    [120,-25, 20,  5,  5, 20,-25,120],
+    [-25,-40, -5, -5, -5, -5,-40,-25],
+    [ 20, -5, 15,  3,  3, 15, -5, 20],
+    [  5, -5,  3,  3,  3,  3, -5,  5],
+    [  5, -5,  3,  3,  3,  3, -5,  5],
+    [ 20, -5, 15,  3,  3, 15, -5, 20],
+    [-25,-40, -5, -5, -5, -5,-40,-25],
+    [120,-25, 20,  5,  5, 20,-25,120],
+  ];
+
+  let board = createInitialBoard();
+  let current = BLACK;
+  let history = []; // {board, current}
+  let moveLog = [];
+
+  const elBoard = document.getElementById('board');
+  const elTurn = document.getElementById('turn');
+  const elStatus = document.getElementById('status');
+  const elScoreB = document.getElementById('scoreBlack');
+  const elScoreW = document.getElementById('scoreWhite');
+  const elLog = document.getElementById('log');
+  const elNew = document.getElementById('newGame');
+  const elUndo = document.getElementById('undo');
+  const elMode = document.getElementById('mode');
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // モード: human, cpuBlack, cpuWhite, cpuCpu
+  function cpuPlays(color) {
+    const m = elMode.value;
+    if (m === 'cpuCpu') return true;
+    if (m === 'cpuBlack' && color === BLACK) return true;
+    if (m === 'cpuWhite' && color === WHITE) return true;
+    return false;
+  }
+
+  function createInitialBoard() {
+    const b = Array.from({length:8}, () => Array(8).fill(EMPTY));
+    b[3][3] = WHITE; b[4][4] = WHITE;
+    b[3][4] = BLACK; b[4][3] = BLACK;
+    return b;
+  }
+
+  function cloneBoard(b){ return b.map(row => row.slice()); }
+
+  function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+
+  function getValidMoves(b, color){
+    const moves = new Map(); // key: "r,c" -> list of flips
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        if (b[r][c] !== EMPTY) continue;
+        const flips = [];
+        for(const [dr,dc] of DIRS){
+          let rr=r+dr, cc=c+dc, line=[];
+          while(inBounds(rr,cc) && b[rr][cc] === -color){
+            line.push([rr,cc]); rr+=dr; cc+=dc;
+          }
+          if (line.length && inBounds(rr,cc) && b[rr][cc] === color){
+            flips.push(...line);
+          }
+        }
+        if (flips.length) moves.set(`${r},${c}`, flips);
+      }
+    }
+    return moves;
+  }
+
+  function applyMove(b, color, r, c, flips){
+    const nb = cloneBoard(b);
+    nb[r][c] = color;
+    for(const [fr,fc] of flips) nb[fr][fc] = color;
+    return nb;
+  }
+
+  function score(b){
+    let sB=0, sW=0; for(const row of b){ for(const v of row){ if(v===BLACK) sB++; else if(v===WHITE) sW++; }}
+    return {black:sB, white:sW};
+  }
+
+  function updateUI(){
+    // 盤描画
+    elBoard.innerHTML='';
+    const moves = getValidMoves(board, current);
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.rc = `${r},${c}`;
+        // 座標ラベル（左上のみ表示）
+        if (r===0 || c===0) {
+          const co = document.createElement('div');
+          co.className = 'coords';
+          if (r===0 && c===0) co.textContent = 'A1';
+          else if (r===0) co.textContent = String.fromCharCode(65+c);
+          else if (c===0) co.textContent = (r+1).toString();
+          cell.appendChild(co);
+        }
+        const v = board[r][c];
+        if (v!==EMPTY){
+          const p = document.createElement('div');
+          p.className = 'piece ' + (v===BLACK ? 'black' : 'white');
+          cell.appendChild(p);
+        } else if (moves.has(`${r},${c}`)){
+          cell.classList.add('hint');
+        }
+        cell.addEventListener('click', onCellClick);
+        elBoard.appendChild(cell);
+      }
+    }
+
+    // スコア & 手番
+    const s = score(board);
+    elScoreB.textContent = s.black;
+    elScoreW.textContent = s.white;
+    elTurn.innerHTML = `手番: <strong>${current===BLACK?'黒':'白'}</strong>`;
+
+    // ステータス
+    const mcount = moves.size;
+    if (mcount===0) elStatus.textContent = '有効手なし: パスする必要があります。';
+    else elStatus.textContent = `有効手: ${mcount} 箇所`;
+  }
+
+  function logMove(color, r, c){
+    const col = String.fromCharCode(65+c), row = (r+1);
+    const name = color===BLACK? '黒':'白';
+    moveLog.push(`${name} ${col}${row}`);
+    elLog.textContent = moveLog.join('\n');
+    elLog.scrollTop = elLog.scrollHeight;
+  }
+
+  function nextTurn(){
+    current = -current;
+    const myMoves = getValidMoves(board, current);
+    if (myMoves.size===0){
+      // パス処理
+      elStatus.textContent = `${current===BLACK?'黒':'白'} はパス。`;
+      current = -current; // 相手に戻す
+      const oppMoves = getValidMoves(board, current);
+      if (oppMoves.size===0){
+        // 終局
+        const s = score(board);
+        let msg = `終局: 黒 ${s.black} - 白 ${s.white}. `;
+        if (s.black>s.white) msg += '黒の勝ち！';
+        else if (s.white>s.black) msg += '白の勝ち！';
+        else msg += '引き分け！';
+        alert(msg);
+      }
+    }
+    updateUI();
+    maybeCpu();
+  }
+
+  function onCellClick(e){
+    const rc = e.currentTarget.dataset.rc.split(',').map(Number);
+    playerMove(rc[0], rc[1]);
+  }
+
+  function playerMove(r, c){
+    if (cpuPlays(current)) return; // CPUの手番中は無効
+    const moves = getValidMoves(board, current);
+    const key = `${r},${c}`;
+    if (!moves.has(key)) return; // 非合法
+
+    history.push({ board: cloneBoard(board), current });
+    board = applyMove(board, current, r, c, moves.get(key));
+    logMove(current, r, c);
+    nextTurn();
+  }
+
+  // ====== CPU（とても簡易） ======
+  function evaluateMove(b, color, r, c, flips){
+    // 終局に近いほど枚数重視、序盤は重み重視の素朴ハイブリッド
+    const placed = b.flat().filter(v=>v!==EMPTY).length;
+    const nb = applyMove(b, color, r, c, flips);
+    const {black, white} = score(nb);
+    const material = (color===BLACK? black - white : white - black);
+    const pos = WEIGHTS[r][c];
+    const phase = Math.min(1, placed/44); // 0..1
+    return pos*(1-phase) + material*phase*2 + flips.length*0.8;
+  }
+
+  function bestCpuMove(b, color){
+    const moves = getValidMoves(b, color);
+    if (moves.size===0) return null;
+    let best = null, bestVal = -Infinity;
+    for(const [key, flips] of moves){
+      const [r,c] = key.split(',').map(Number);
+      const val = evaluateMove(b, color, r, c, flips);
+      if (val>bestVal){ bestVal = val; best = {r,c,flips}; }
+    }
+    return best;
+  }
+
+  async function maybeCpu(){
+    if (!cpuPlays(current)) return;
+    await sleep(300);
+    const mv = bestCpuMove(board, current);
+    if (!mv){
+      // パス
+      nextTurn();
+      return;
+    }
+    history.push({ board: cloneBoard(board), current });
+    board = applyMove(board, current, mv.r, mv.c, mv.flips);
+    logMove(current, mv.r, mv.c);
+    nextTurn();
+  }
+
+  // ====== UIイベント ======
+  elNew.addEventListener('click', ()=>{
+    board = createInitialBoard();
+    current = BLACK;
+    history = [];
+    moveLog = [];
+    elLog.textContent = '';
+    updateUI();
+    maybeCpu();
+  });
+
+  elUndo.addEventListener('click', ()=>{
+    if (!history.length) return;
+    const prev = history.pop();
+    board = prev.board; current = prev.current;
+    moveLog.pop(); elLog.textContent = moveLog.join('\n');
+    updateUI();
+  });
+
+  elMode.addEventListener('change', ()=>{
+    updateUI();
+    maybeCpu();
+  });
+
+  // 初期描画
+  updateUI();
+  </script>
+</body>
+</html>
